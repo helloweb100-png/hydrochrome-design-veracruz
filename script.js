@@ -311,37 +311,33 @@
     });
   }
 
-  /* ---------- Galería: filtros + visor ---------- */
-  function initGallery() {
-    var gal = $('#gal');
-    if (!gal) return;
-    var items = $$('li', gal);
-    var filters = $$('.filters button');
-    filters.forEach(function (b) {
-      b.addEventListener('click', function () {
-        var f = b.getAttribute('data-f');
-        filters.forEach(function (x) { x.classList.toggle('is-on', x === b); });
-        items.forEach(function (li) { li.hidden = !(f === 'all' || li.getAttribute('data-g') === f); });
-      });
-    });
-
-    var lb = $('#lb'), img = $('#lb-img'), sys = $('#lb-sys'), cap = $('#lb-cap'), cnt = $('#lb-c');
+  /* ---------- Visor de fotos (lo comparten la galería y el catálogo de películas) ----------
+     Cada elemento de la lista es { src, alt, sys, cap, wa }; «wa» (opcional) muestra el botón de WhatsApp. */
+  var viewer = null;
+  function initViewer() {
+    var lb = $('#lb');
+    if (!lb) return;
+    var img = $('#lb-img'), sys = $('#lb-sys'), cap = $('#lb-cap'), cnt = $('#lb-c'), wa = $('#lb-wa');
     var list = [], idx = 0, opener = null;
     function show(i) {
       idx = (i + list.length) % list.length;
-      var b = list[idx], im = $('img', b);
-      img.src = im.currentSrc || im.src;
-      img.alt = im.alt;
-      sys.textContent = b.getAttribute('data-sys') || '';
-      cap.textContent = b.getAttribute('data-cap') || '';
+      var it = list[idx];
+      img.src = it.src;
+      img.alt = it.alt || '';
+      sys.textContent = it.sys || '';
+      cap.textContent = it.cap || '';
       cnt.textContent = (idx + 1) + ' / ' + list.length;
+      if (wa) {
+        wa.hidden = !(it.wa && WHATSAPP);
+        if (!wa.hidden) wa.href = waUrl(it.wa);
+      }
     }
-    function open(btn) {
-      list = items.filter(function (li) { return !li.hidden; }).map(function (li) { return $('button', li); });
-      opener = btn;
+    function open(items, i, from) {
+      list = items;
+      opener = from || null;
       lb.hidden = false;
       document.body.style.overflow = 'hidden';
-      show(list.indexOf(btn));
+      show(i);
       $('#lb-x').focus();
     }
     function close() {
@@ -349,10 +345,6 @@
       document.body.style.overflow = '';
       if (opener) opener.focus();
     }
-    gal.addEventListener('click', function (e) {
-      var b = e.target.closest('button');
-      if (b) open(b);
-    });
     $('#lb-x').addEventListener('click', close);
     $('#lb-p').addEventListener('click', function () { show(idx - 1); });
     $('#lb-n').addEventListener('click', function () { show(idx + 1); });
@@ -369,6 +361,104 @@
         else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
       }
     });
+    viewer = { open: open };
+  }
+
+  /* ---------- Galería: filtros + visor ---------- */
+  function initGallery() {
+    var gal = $('#gal');
+    if (!gal) return;
+    var items = $$('li', gal);
+    var filters = $$('.filters button');
+    filters.forEach(function (b) {
+      b.addEventListener('click', function () {
+        var f = b.getAttribute('data-f');
+        filters.forEach(function (x) { x.classList.toggle('is-on', x === b); });
+        items.forEach(function (li) { li.hidden = !(f === 'all' || li.getAttribute('data-g') === f); });
+      });
+    });
+    gal.addEventListener('click', function (e) {
+      var btn = e.target.closest('button');
+      if (!btn || !viewer) return;
+      var btns = items.filter(function (li) { return !li.hidden; }).map(function (li) { return $('button', li); });
+      var list = btns.map(function (b) {
+        var im = $('img', b);
+        return { src: im.currentSrc || im.src, alt: im.alt, sys: b.getAttribute('data-sys'), cap: b.getAttribute('data-cap') };
+      });
+      viewer.open(list, btns.indexOf(btn), btn);
+    });
+  }
+
+  /* ---------- Catálogo de películas: se muestra por tandas, se busca por número y abre el visor ----------
+     Los números salen de data-codes; cada diseño tiene miniatura (peliculas/mini/NNN.webp) y foto grande (peliculas/NNN.webp). */
+  function initCatalog() {
+    var grid = $('#cat-grid');
+    if (!grid) return;
+    var all = (grid.getAttribute('data-codes') || '').split(',').filter(function (c) { return /^\d{3}$/.test(c); });
+    var more = $('#cat-more'), cnt = $('#cat-c'), q = $('#cat-q'), none = $('#cat-none');
+    var STEP = 24, list = all, shown = 0;
+    var DIR = 'assets/img/peliculas/';
+
+    function tile(code, i) {
+      var li = document.createElement('li');
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.setAttribute('data-i', i);
+      b.setAttribute('aria-label', 'Ver en grande el diseño ' + code);
+      var im = document.createElement('img');
+      im.src = DIR + 'mini/' + code + '.webp';
+      im.width = 320; im.height = 320;
+      im.loading = 'lazy'; im.decoding = 'async';
+      im.alt = 'Muestra de película Hydrographics, diseño ' + code;
+      var n = document.createElement('span');
+      n.textContent = 'Nº ' + code;
+      b.appendChild(im); b.appendChild(n); li.appendChild(b);
+      return li;
+    }
+    function render(reset) {
+      if (reset) { grid.textContent = ''; shown = 0; }
+      var frag = document.createDocumentFragment();
+      var end = Math.min(list.length, shown + STEP);
+      for (var i = shown; i < end; i++) frag.appendChild(tile(list[i], i));
+      grid.appendChild(frag);
+      shown = end;
+      none.hidden = list.length > 0;
+      more.hidden = shown >= list.length;
+      cnt.textContent = list.length
+        ? 'Mostrando ' + shown + ' de ' + list.length + (list === all ? ' diseños' : ' resultados')
+        : '';
+    }
+    more.addEventListener('click', function () {
+      var first = shown;
+      render(false);
+      var b = $('button[data-i="' + first + '"]', grid);
+      if (b) b.focus({ preventScroll: true });
+    });
+    q.addEventListener('input', function () {
+      var v = q.value.replace(/\D/g, '');
+      if (q.value !== v) q.value = v;
+      var exact = ('000' + v).slice(-3);
+      list = v
+        ? all.filter(function (c) { return c.indexOf(v) !== -1 || c === exact; })
+            .sort(function (a, b) { return (b === exact) - (a === exact); })
+        : all;
+      render(true);
+    });
+    grid.addEventListener('click', function (e) {
+      var b = e.target.closest('button');
+      if (!b || !viewer) return;
+      var items = list.map(function (c) {
+        return {
+          src: DIR + c + '.webp',
+          alt: 'Muestra de película Hydrographics, diseño ' + c,
+          sys: 'Película Hydrographics',
+          cap: 'Diseño Nº ' + c,
+          wa: 'Hola, me interesa la película Hydrographics diseño número ' + c + '.'
+        };
+      });
+      viewer.open(items, +b.getAttribute('data-i'), b);
+    });
+    render(true);
   }
 
   /* ---------- Videos: la miniatura carga el iframe real de YouTube al hacer clic ---------- */
@@ -415,7 +505,7 @@
   /* ---------- Arranque ---------- */
   function boot() {
     [initWhatsApp, initLoader, initMenu, initReveal, initScroll, initHero, initStatus, initProcess,
-      initPatterns, initChips, initThumbs, initGallery, initVideos, initForm].forEach(safe);
+      initPatterns, initChips, initThumbs, initViewer, initGallery, initCatalog, initVideos, initForm].forEach(safe);
     doc.classList.add('ready');
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
